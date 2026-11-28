@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { AuthorizationModule } from '@nestjs/authorization';
+import { AdmissionsModule } from './admissions/admissions.module.js';
 import { AppointmentsModule } from './appointments/appointments.module.js';
+import { BillingModule } from './billing/billing.module.js';
+import { LabModule } from './lab/lab.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CommonModule } from './common/common.module.js';
@@ -34,6 +37,9 @@ import { UsersModule } from './users/users.module.js';
     DoctorsModule,
     AppointmentsModule,
     PublicModule,
+    AdmissionsModule,
+    LabModule,
+    BillingModule,
   ],
 })
 export class AppModule {}

@@ -104,6 +104,25 @@ export class PatientsService {
             doctor: { select: { id: true, fullName: true, specialty: { select: { name: true } } } },
           },
         },
+        labOrders: {
+          orderBy: { orderedAt: 'desc' },
+          take: 20,
+          select: {
+            id: true, orderNumber: true, orderedAt: true, status: true,
+            items: {
+              select: {
+                id: true, status: true, completedAt: true,
+                labTest: { select: { name: true, code: true } },
+                results: { select: { parameterName: true, value: true, unit: true, referenceRange: true, flag: true } },
+              },
+            },
+          },
+        },
+        admissions: {
+          orderBy: { admittedAt: 'desc' },
+          take: 10,
+          select: { id: true, admissionNumber: true, admittedAt: true, dischargedAt: true, status: true, provisionalDiagnosis: true, finalDiagnosis: true },
+        },
         visits: {
           orderBy: { visitDate: 'desc' },
           take: 20,

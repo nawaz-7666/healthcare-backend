@@ -25,4 +25,11 @@ export class SequenceService {
     const n = await this.next(`UHID-${year}`, db);
     return `VH-${year}-${String(n).padStart(6, '0')}`;
   }
+
+  /** e.g. nextNumber('BILL') → BILL-2026-000001, nextNumber('IPD', 4) → IPD-2026-0001 */
+  async nextNumber(prefix: 'BILL' | 'RCPT' | 'LAB' | 'IPD', pad = 6, db: Db = this.prisma): Promise<string> {
+    const year = istYear();
+    const n = await this.next(`${prefix}-${year}`, db);
+    return `${prefix}-${year}-${String(n).padStart(pad, '0')}`;
+  }
 }

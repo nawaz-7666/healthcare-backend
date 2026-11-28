@@ -7,6 +7,8 @@ export interface AuthUser {
   fullName: string;
   role: Role;
   doctorId: string | null;
+  /** True until the user replaces a temporary password; most routes are blocked meanwhile. */
+  mustChangePassword: boolean;
 }
 
 declare module '@nestjs/authentication' {

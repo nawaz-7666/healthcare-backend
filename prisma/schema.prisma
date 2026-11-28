@@ -196,16 +196,18 @@ enum AuditAction {
 // ───────────────────────── Staff & settings ─────────────────────────
 
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
-  email        String    @unique
-  passwordHash String
-  fullName     String
-  phone        String?
-  role         Role
-  isActive     Boolean   @default(true)
-  lastLoginAt  DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                 String    @id @default(uuid()) @db.Uuid
+  email              String    @unique
+  passwordHash       String
+  fullName           String
+  phone              String?
+  role               Role
+  isActive           Boolean   @default(true)
+  /// Set for new accounts and admin password resets; the user must choose a new password at next sign-in.
+  mustChangePassword Boolean   @default(false)
+  lastLoginAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   doctor    Doctor?
   auditLogs AuditLog[]

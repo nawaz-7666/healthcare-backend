@@ -1,4 +1,4 @@
-import { PasswordHasher } from '@nestjs/authentication';
+import { PasswordHasher, TokenService } from '@nestjs/authentication';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -20,8 +20,9 @@ describe('API (e2e)', () => {
   const PASSWORD = 'test-password-123';
 
   const accounts: AuthUser[] = [
-    { id: '00000000-0000-0000-0000-000000000001', email: 'admin@vithara.test', fullName: 'Admin', role: 'ADMIN', doctorId: null },
-    { id: '00000000-0000-0000-0000-000000000002', email: 'nurse@vithara.test', fullName: 'Nurse', role: 'NURSE', doctorId: null },
+    { id: '00000000-0000-0000-0000-000000000001', email: 'admin@vithara.test', fullName: 'Admin', role: 'ADMIN', doctorId: null, mustChangePassword: false },
+    { id: '00000000-0000-0000-0000-000000000002', email: 'nurse@vithara.test', fullName: 'Nurse', role: 'NURSE', doctorId: null, mustChangePassword: false },
+    { id: '00000000-0000-0000-0000-000000000003', email: 'new@vithara.test', fullName: 'New', role: 'ADMIN', doctorId: null, mustChangePassword: true },
   ];
 
   beforeAll(async () => {
@@ -34,6 +35,7 @@ describe('API (e2e)', () => {
       },
       updatePasswordHash: async () => undefined,
       recordLogin: async () => undefined,
+      setPassword: async () => undefined,
       list: async () => [] as never,
     };
 
@@ -91,5 +93,23 @@ describe('API (e2e)', () => {
 
   it('rejects a forged token', async () => {
     await request(app.getHttpServer()).get('/api/auth/me').auth('a.b.c', { type: 'bearer' }).expect(401);
+  });
+
+  it('blocks a user with a temporary password until they change it', async () => {
+    const res = await login('new@vithara.test').expect(200);
+    const token = res.body.accessToken as string;
+    await request(app.getHttpServer()).get('/api/auth/me').auth(token, { type: 'bearer' }).expect(200);
+    const blocked = await request(app.getHttpServer()).get('/api/users').auth(token, { type: 'bearer' }).expect(403);
+    expect(blocked.body.errorCode).toBe('password_change_required');
+  });
+
+  it('rejects a weak new password', async () => {
+    // Issue a token directly: the login route is rate-limited to 5 attempts per minute.
+    const { accessToken } = await app.get(TokenService).issue(accounts[1].id);
+    await request(app.getHttpServer())
+      .post('/api/auth/change-password')
+      .auth(accessToken, { type: 'bearer' })
+      .send({ currentPassword: PASSWORD, newPassword: 'short' })
+      .expect(400);
   });
 });

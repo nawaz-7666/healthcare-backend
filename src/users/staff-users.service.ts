@@ -1,19 +1,40 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { PasswordHasher } from '@nestjs/authentication';
+import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { CreateStaffInput, UpdateStaffInput } from './users.schemas.js';
 
 const authUserSelect = {
   id: true,
   email: true,
   fullName: true,
   role: true,
+  mustChangePassword: true,
   doctor: { select: { id: true } },
 } as const;
 
-/** Data access for staff accounts. Password hashes never leave this class except to CredentialsService. */
+const staffListSelect = {
+  id: true,
+  email: true,
+  fullName: true,
+  phone: true,
+  role: true,
+  isActive: true,
+  mustChangePassword: true,
+  lastLoginAt: true,
+  createdAt: true,
+  doctor: { select: { id: true, fullName: true } },
+} as const;
+
+/** Staff accounts. Password hashes never leave this class except to CredentialsService. */
 @Injectable()
 export class StaffUsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly passwordHasher: PasswordHasher,
+    private readonly audit: AuditService,
+  ) {}
 
   /** Active user by id, or null (deactivated or deleted users are rejected on their next request). */
   async findAuthUserById(id: string): Promise<AuthUser | null> {
@@ -33,15 +54,63 @@ export class StaffUsersService {
     await this.prisma.user.update({ where: { id }, data: { passwordHash } });
   }
 
+  async setPassword(id: string, passwordHash: string, { mustChange }: { mustChange: boolean }) {
+    await this.prisma.user.update({ where: { id }, data: { passwordHash, mustChangePassword: mustChange } });
+  }
+
   async recordLogin(id: string) {
     await this.prisma.user.update({ where: { id }, data: { lastLoginAt: new Date() } });
   }
 
   list() {
-    return this.prisma.user.findMany({
-      select: { id: true, email: true, fullName: true, phone: true, role: true, isActive: true, lastLoginAt: true },
-      orderBy: [{ role: 'asc' }, { fullName: 'asc' }],
+    return this.prisma.user.findMany({ select: staffListSelect, orderBy: [{ isActive: 'desc' }, { role: 'asc' }, { fullName: 'asc' }] });
+  }
+
+  async create(input: CreateStaffInput) {
+    if (input.doctorId && input.role !== 'DOCTOR') throw new BadRequestException('Only doctor accounts can be linked to a doctor profile');
+    return this.prisma.$transaction(async (tx) => {
+      if (input.doctorId) {
+        const doctor = await tx.doctor.findUnique({ where: { id: input.doctorId }, select: { userId: true } });
+        if (!doctor) throw new NotFoundException('Doctor profile not found');
+        if (doctor.userId) throw new ConflictException('This doctor already has a login');
+      }
+      const user = await tx.user.create({
+        data: {
+          email: input.email,
+          fullName: input.fullName,
+          phone: input.phone ?? null,
+          role: input.role,
+          passwordHash: await this.passwordHasher.hash(input.temporaryPassword),
+          mustChangePassword: true,
+          doctor: input.doctorId ? { connect: { id: input.doctorId } } : undefined,
+        },
+        select: staffListSelect,
+      });
+      await this.audit.record({ action: 'CREATE', entityType: 'User', entityId: user.id, metadata: { role: user.role } }, tx);
+      return user;
     });
+  }
+
+  async update(actor: AuthUser, id: string, input: UpdateStaffInput) {
+    if (id === actor.id && (input.isActive === false || (input.role && input.role !== actor.role))) {
+      throw new BadRequestException('You cannot deactivate yourself or change your own role');
+    }
+    const before = await this.prisma.user.findUnique({ where: { id }, select: { role: true, isActive: true } });
+    if (!before) throw new NotFoundException('Staff member not found');
+    if (before.role === 'ADMIN' && (input.isActive === false || (input.role && input.role !== 'ADMIN'))) {
+      const otherAdmins = await this.prisma.user.count({ where: { role: 'ADMIN', isActive: true, id: { not: id } } });
+      if (otherAdmins === 0) throw new BadRequestException('There must always be at least one active administrator');
+    }
+    const user = await this.prisma.user.update({ where: { id }, data: input, select: staffListSelect });
+    await this.audit.record({ action: 'UPDATE', entityType: 'User', entityId: id, metadata: { changes: Object.keys(input) } });
+    return user;
+  }
+
+  async resetPassword(id: string, temporaryPassword: string) {
+    const exists = await this.prisma.user.count({ where: { id } });
+    if (!exists) throw new NotFoundException('Staff member not found');
+    await this.setPassword(id, await this.passwordHasher.hash(temporaryPassword), { mustChange: true });
+    await this.audit.record({ action: 'UPDATE', entityType: 'User', entityId: id, metadata: { change: 'password-reset-by-admin' } });
   }
 }
 
@@ -50,7 +119,15 @@ function toAuthUser(user: {
   email: string;
   fullName: string;
   role: AuthUser['role'];
+  mustChangePassword: boolean;
   doctor: { id: string } | null;
 }): AuthUser {
-  return { id: user.id, email: user.email, fullName: user.fullName, role: user.role, doctorId: user.doctor?.id ?? null };
+  return {
+    id: user.id,
+    email: user.email,
+    fullName: user.fullName,
+    role: user.role,
+    doctorId: user.doctor?.id ?? null,
+    mustChangePassword: user.mustChangePassword,
+  };
 }

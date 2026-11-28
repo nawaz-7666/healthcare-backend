@@ -9,6 +9,12 @@ export function configureApp(app: NestExpressApplication) {
   app.set('trust proxy', 1); // behind Render's proxy: req.ip is the real client IP
   app.use(helmet());
   app.use(requestContextMiddleware);
+  // API responses carry patient data: never let browsers or proxies keep a copy.
+  app.use((_req: unknown, res: { setHeader(name: string, value: string): void }, next: () => void) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
   app.enableCors({ origin: env.CORS_ORIGINS });
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new StandardSchemaValidationPipe());

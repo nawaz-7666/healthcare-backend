@@ -42,6 +42,24 @@ export class StaffUsersService {
     return user ? toAuthUser(user) : null;
   }
 
+  /** Active user for a token: null when deactivated, or when the token predates the user's current session version. */
+  async findForToken(id: string, tokenSessionVersion: unknown): Promise<AuthUser | null> {
+    const user = await this.prisma.user.findFirst({ where: { id, isActive: true }, select: { ...authUserSelect, sessionVersion: true } });
+    if (!user || user.sessionVersion !== tokenSessionVersion) return null;
+    return toAuthUser(user);
+  }
+
+  async sessionVersion(id: string): Promise<number> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id }, select: { sessionVersion: true } });
+    return user.sessionVersion;
+  }
+
+  /** Signs the user out on every device (all existing tokens stop working). Returns the new version. */
+  async signOutEverywhere(id: string): Promise<number> {
+    const user = await this.prisma.user.update({ where: { id }, data: { sessionVersion: { increment: 1 } }, select: { sessionVersion: true } });
+    return user.sessionVersion;
+  }
+
   async findCredentials(email: string): Promise<{ user: AuthUser; passwordHash: string } | null> {
     const user = await this.prisma.user.findFirst({
       where: { email: email.toLowerCase(), isActive: true },
@@ -54,8 +72,14 @@ export class StaffUsersService {
     await this.prisma.user.update({ where: { id }, data: { passwordHash } });
   }
 
-  async setPassword(id: string, passwordHash: string, { mustChange }: { mustChange: boolean }) {
-    await this.prisma.user.update({ where: { id }, data: { passwordHash, mustChangePassword: mustChange } });
+  /** A new password also signs the user out everywhere. Returns the new session version. */
+  async setPassword(id: string, passwordHash: string, { mustChange }: { mustChange: boolean }): Promise<number> {
+    const user = await this.prisma.user.update({
+      where: { id },
+      data: { passwordHash, mustChangePassword: mustChange, sessionVersion: { increment: 1 } },
+      select: { sessionVersion: true },
+    });
+    return user.sessionVersion;
   }
 
   async recordLogin(id: string) {
@@ -101,7 +125,13 @@ export class StaffUsersService {
       const otherAdmins = await this.prisma.user.count({ where: { role: 'ADMIN', isActive: true, id: { not: id } } });
       if (otherAdmins === 0) throw new BadRequestException('There must always be at least one active administrator');
     }
-    const user = await this.prisma.user.update({ where: { id }, data: input, select: staffListSelect });
+    // Deactivating or changing the role also ends the person's open sessions.
+    const endSessions = input.isActive === false || (input.role !== undefined && input.role !== before.role);
+    const user = await this.prisma.user.update({
+      where: { id },
+      data: { ...input, ...(endSessions && { sessionVersion: { increment: 1 } }) },
+      select: staffListSelect,
+    });
     await this.audit.record({ action: 'UPDATE', entityType: 'User', entityId: id, metadata: { changes: Object.keys(input) } });
     return user;
   }

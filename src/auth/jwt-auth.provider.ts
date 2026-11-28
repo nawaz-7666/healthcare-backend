@@ -3,7 +3,11 @@ import { AuthenticationRegistry, JwtBearerProvider, type JwtClaims } from '@nest
 import { StaffUsersService } from '../users/staff-users.service.js';
 import type { AuthUser } from './auth-user.js';
 
-/** Verifies `Authorization: Bearer <token>` and loads the current user (and role) from the database. */
+/**
+ * Verifies `Authorization: Bearer <token>` and loads the current user (and role) from the database.
+ * The token's `sv` claim must match the user's session version, so a password change, admin reset,
+ * deactivation or "sign out everywhere" ends every older session at once.
+ */
 @Injectable()
 export class JwtAuth extends JwtBearerProvider<AuthUser> {
   constructor(
@@ -14,7 +18,7 @@ export class JwtAuth extends JwtBearerProvider<AuthUser> {
     registry.registerProvider(this, { order: 1 });
   }
 
-  validate({ sub }: JwtClaims) {
-    return sub ? this.users.findAuthUserById(sub) : null;
+  validate({ sub, sv }: JwtClaims) {
+    return sub ? this.users.findForToken(sub, sv) : null;
   }
 }

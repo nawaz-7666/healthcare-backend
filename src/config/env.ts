@@ -29,6 +29,8 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().min(10).optional(),
   /** Sender, e.g. "Vithara HealthCare <appointments@your-domain.in>" (domain verified in Resend). */
   MAIL_FROM: z.string().min(3).optional(),
+  /** Error monitoring (https://sentry.io). Off when empty. Patient data is scrubbed before sending. */
+  SENTRY_DSN: z.url().optional(),
   /** Shared secret for scheduled jobs (GitHub Actions sends it in the X-Job-Token header). */
   CRON_SECRET: z.string().min(32, 'CRON_SECRET must be at least 32 characters').optional(),
   /** One-time creation of the first admin when the users table is empty. Remove both after first login. */

@@ -206,6 +206,8 @@ model User {
   isActive           Boolean   @default(true)
   /// Set for new accounts and admin password resets; the user must choose a new password at next sign-in.
   mustChangePassword Boolean   @default(false)
+  /// Bumped to sign the user out everywhere: tokens carry the version they were issued with.
+  sessionVersion     Int       @default(0)
   lastLoginAt        DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt

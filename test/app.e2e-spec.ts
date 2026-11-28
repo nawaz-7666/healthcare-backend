@@ -17,6 +17,8 @@ describe('API (e2e)', () => {
   let app: NestExpressApplication;
   const hasher = new PasswordHasher({ logN: 10 });
   const audit = { record: vi.fn() };
+  /** Session version per user id (missing = 0). */
+  const versions = new Map<string, number>();
   const PASSWORD = 'test-password-123';
 
   const accounts: AuthUser[] = [
@@ -29,13 +31,25 @@ describe('API (e2e)', () => {
     const passwordHash = await hasher.hash(PASSWORD);
     const users: Partial<StaffUsersService> = {
       findAuthUserById: async (id) => accounts.find((a) => a.id === id) ?? null,
+      findForToken: async (id, sv) => {
+        const user = accounts.find((a) => a.id === id);
+        return user && (versions.get(id) ?? 0) === sv ? user : null;
+      },
+      sessionVersion: async (id) => versions.get(id) ?? 0,
+      signOutEverywhere: async (id) => {
+        versions.set(id, (versions.get(id) ?? 0) + 1);
+        return versions.get(id)!;
+      },
       findCredentials: async (email) => {
         const user = accounts.find((a) => a.email === email);
         return user ? { user, passwordHash } : null;
       },
       updatePasswordHash: async () => undefined,
       recordLogin: async () => undefined,
-      setPassword: async () => undefined,
+      setPassword: async (id) => {
+        versions.set(id, (versions.get(id) ?? 0) + 1);
+        return versions.get(id)!;
+      },
       list: (async () => []) as never,
     };
 
@@ -63,6 +77,13 @@ describe('API (e2e)', () => {
 
   it('GET /api/health is public', async () => {
     await request(app.getHttpServer()).get('/api/health').expect(200, { status: 'ok' });
+  });
+
+  it('marks API responses as not cacheable and sends security headers', async () => {
+    const res = await request(app.getHttpServer()).get('/api/health');
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['strict-transport-security']).toBeDefined();
   });
 
   it('GET /api/auth/me needs a token', async () => {
@@ -103,9 +124,23 @@ describe('API (e2e)', () => {
     expect(blocked.body.errorCode).toBe('password_change_required');
   });
 
+  it('ends every session after "sign out everywhere"', async () => {
+    const tokens = app.get(TokenService);
+    const id = accounts[0].id;
+    const { accessToken } = await tokens.issue(id, { claims: { sv: versions.get(id) ?? 0 } });
+    await request(app.getHttpServer()).get('/api/auth/me').auth(accessToken, { type: 'bearer' }).expect(200);
+    await request(app.getHttpServer()).post('/api/auth/sign-out-everywhere').auth(accessToken, { type: 'bearer' }).expect(204);
+    await request(app.getHttpServer()).get('/api/auth/me').auth(accessToken, { type: 'bearer' }).expect(401);
+  });
+
+  it('rejects a token without a session version', async () => {
+    const { accessToken } = await app.get(TokenService).issue(accounts[1].id);
+    await request(app.getHttpServer()).get('/api/auth/me').auth(accessToken, { type: 'bearer' }).expect(401);
+  });
+
   it('rejects a weak new password', async () => {
     // Issue a token directly: the login route is rate-limited to 5 attempts per minute.
-    const { accessToken } = await app.get(TokenService).issue(accounts[1].id);
+    const { accessToken } = await app.get(TokenService).issue(accounts[1].id, { claims: { sv: versions.get(accounts[1].id) ?? 0 } });
     await request(app.getHttpServer())
       .post('/api/auth/change-password')
       .auth(accessToken, { type: 'bearer' })

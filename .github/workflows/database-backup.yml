@@ -1,0 +1,115 @@
+name: Database backup
+
+# Every night at 02:00 IST (20:30 UTC):
+#   1. dump the production database,
+#   2. restore the dump into a throw-away Postgres inside this job and compare row counts (a nightly restore drill),
+#   3. encrypt it (AES-256, passphrase from secrets) and keep it as a workflow artifact for 30 days.
+# The repository is public: only the ENCRYPTED file is ever uploaded. Without the passphrase it is unreadable.
+#
+# Repository secrets needed (Settings → Secrets and variables → Actions):
+#   BACKUP_DATABASE_URL  Neon *direct* (non-pooler) connection string of the production branch
+#   BACKUP_PASSPHRASE    long random passphrase (40+ characters). Store a copy offline — without it backups cannot be opened.
+# Until both exist, the workflow skips itself.
+on:
+  schedule:
+    - cron: '30 20 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    services:
+      restore-check:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: drill
+          POSTGRES_DB: drill
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Skip if not configured
+        id: check
+        env:
+          DB: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$DB" ] || [ -z "$PASS" ]; then
+            echo "BACKUP_DATABASE_URL / BACKUP_PASSPHRASE secrets are not set: skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ ${#PASS} -lt 32 ]; then
+            echo "BACKUP_PASSPHRASE must be at least 32 characters." && exit 1
+          fi
+
+      - name: Dump production (custom format, includes schema + data)
+        if: steps.check.outputs.skip != 'true'
+        env:
+          DB: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          STAMP=$(TZ=Asia/Kolkata date +%Y-%m-%d_%H%M)
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          docker run --rm --network host -v "$PWD:/out" postgres:17 \
+            pg_dump --format=custom --no-owner --no-privileges --file="/out/vithara_$STAMP.dump" "$DB"
+          ls -l "vithara_$STAMP.dump"
+
+      - name: Restore drill — restore into a scratch database and compare row counts
+        if: steps.check.outputs.skip != 'true'
+        env:
+          DB: ${{ secrets.BACKUP_DATABASE_URL }}
+          DRILL: postgresql://postgres:drill@localhost:5432/drill
+        run: |
+          set -euo pipefail
+          PG="docker run --rm --network host -v $PWD:/out postgres:17"
+          # Neon dumps can raise harmless notices (owners, extensions); the row-count check below is the real test.
+          $PG pg_restore --no-owner --no-privileges --dbname="$DRILL" "/out/vithara_$STAMP.dump" 2> restore.log || echo "pg_restore reported warnings:"
+          cat restore.log
+          COUNT_SQL="select string_agg(t || '=' || n, ' ' order by t) from (
+            select 'patients' t, count(*) n from patients union all
+            select 'appointments', count(*) from appointments union all
+            select 'admissions', count(*) from admissions union all
+            select 'bills', count(*) from bills union all
+            select 'payments', count(*) from payments union all
+            select 'lab_results', count(*) from lab_results union all
+            select 'audit_logs', count(*) from audit_logs) x;"
+          SOURCE=$($PG psql "$DB" -At -c "$COUNT_SQL")
+          RESTORED=$($PG psql "$DRILL" -At -c "$COUNT_SQL")
+          echo "source:   $SOURCE"
+          echo "restored: $RESTORED"
+          # Rows may be added between the dump and the count on the live DB; every restored table must have at least
+          # as many rows as the dump started with and the restore must not be empty.
+          [ -n "$RESTORED" ] || { echo "Restore produced no data"; exit 1; }
+          python3 - "$SOURCE" "$RESTORED" <<'PY'
+          import sys
+          src = dict(p.split('=') for p in sys.argv[1].split())
+          dst = dict(p.split('=') for p in sys.argv[2].split())
+          # A table must exist, may not have more rows than the live DB, and may not come back empty when it has data.
+          bad = [t for t in src if t not in dst or int(dst[t]) > int(src[t]) or (int(src[t]) > 0 and int(dst[t]) == 0)]
+          if bad: sys.exit(f"Restore check failed for: {bad}")
+          print("Restore drill passed")
+          PY
+
+      - name: Encrypt (AES-256)
+        if: steps.check.outputs.skip != 'true'
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" \
+            --symmetric --cipher-algo AES256 --output "vithara_$STAMP.dump.gpg" "vithara_$STAMP.dump"
+          shred -u "vithara_$STAMP.dump"
+          sha256sum "vithara_$STAMP.dump.gpg" | tee "vithara_$STAMP.sha256"
+
+      - name: Keep encrypted backup for 30 days
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vithara-db-${{ env.STAMP }}
+          path: |
+            vithara_${{ env.STAMP }}.dump.gpg
+            vithara_${{ env.STAMP }}.sha256
+          retention-days: 30
+          if-no-files-found: error

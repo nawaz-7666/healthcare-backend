@@ -95,6 +95,7 @@ export class BillingService {
         take: 50,
       }),
     ]);
+    await this.audit.record({ action: 'READ', entityType: 'BillableItems', patientId, metadata: { consultations: appointments.length, labTests: labItems.length } });
     return {
       consultations: appointments.map((a) => ({
         appointmentId: a.id,

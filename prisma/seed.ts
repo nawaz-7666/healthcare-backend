@@ -101,7 +101,8 @@ async function main() {
   } as const;
   const specialty: Record<keyof typeof specialtyNames, string> = { gyn: '', ped: '', gen: '', derm: '' };
   for (const [k, [name, description]] of Object.entries(specialtyNames)) {
-    specialty[k as keyof typeof specialtyNames] = (await prisma.specialty.create({ data: { name, description } })).id;
+    // The departments may already exist (a migration adds them): reuse them.
+    specialty[k as keyof typeof specialtyNames] = (await prisma.specialty.upsert({ where: { name }, create: { name, description }, update: {} })).id;
   }
 
   type Slot = { days: number[]; start: string; end: string };

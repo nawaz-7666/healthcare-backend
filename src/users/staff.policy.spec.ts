@@ -7,6 +7,7 @@ const user = (role: AuthUser['role']): AuthUser => ({
   fullName: 'X',
   role,
   doctorId: null,
+  mustChangePassword: false,
 });
 
 describe('StaffPolicy', () => {

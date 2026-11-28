@@ -24,6 +24,7 @@ enum Role {
   NURSE
   LAB_TECH
   ACCOUNTANT
+  PHARMACIST
 }
 
 enum Gender {
@@ -703,11 +704,14 @@ model Medicine {
   strength       String? // "500 mg"
   unitPrice      Int // paise per unit
   gstRatePercent Decimal  @default(12) @db.Decimal(5, 2)
+  /// Alert when total usable stock falls below this many units
+  reorderLevel   Int      @default(20)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   prescriptionItems PrescriptionItem[]
+  batches           MedicineBatch[]
 
   @@index([name])
   @@map("medicines")
@@ -733,14 +737,17 @@ model Prescription {
 }
 
 model PrescriptionItem {
-  id             String  @id @default(uuid()) @db.Uuid
-  prescriptionId String  @db.Uuid
-  medicineId     String? @db.Uuid
-  medicineName   String // snapshot / free text
-  dosage         String?
-  frequency      String?
-  durationDays   Int?
-  instructions   String?
+  id                String  @id @default(uuid()) @db.Uuid
+  prescriptionId    String  @db.Uuid
+  medicineId        String? @db.Uuid
+  medicineName      String // snapshot / free text
+  dosage            String?
+  frequency         String?
+  durationDays      Int?
+  instructions      String?
+  /// Units to dispense (tablets, bottles...); null = not for the pharmacy (e.g. advice only)
+  quantity          Int?
+  dispensedQuantity Int     @default(0)
 
   prescription Prescription @relation(fields: [prescriptionId], references: [id])
   medicine     Medicine?    @relation(fields: [medicineId], references: [id])
@@ -861,4 +868,50 @@ model AuditLog {
   @@index([userId, createdAt])
   @@index([entityType, entityId])
   @@map("audit_logs")
+}
+
+// ───────────────────────────── Pharmacy stock ─────────────────────────────
+
+enum StockReason {
+  PURCHASE
+  DISPENSE
+  RETURN
+  ADJUSTMENT
+  EXPIRED
+  DAMAGED
+}
+
+/// A received lot of a medicine. Dispensing always uses the earliest-expiring usable batch first.
+model MedicineBatch {
+  id            String   @id @default(uuid()) @db.Uuid
+  medicineId    String   @db.Uuid
+  batchNumber   String
+  expiryDate    DateTime @db.Date
+  quantity      Int // units currently in stock
+  purchasePrice Int? // paise per unit
+  receivedAt    DateTime @default(now())
+
+  medicine  Medicine        @relation(fields: [medicineId], references: [id])
+  movements StockMovement[]
+
+  @@unique([medicineId, batchNumber])
+  @@index([medicineId, expiryDate])
+  @@map("medicine_batches")
+}
+
+/// Every change to stock, for traceability (who, why, how many).
+model StockMovement {
+  id          String      @id @default(uuid()) @db.Uuid
+  batchId     String      @db.Uuid
+  change      Int // + received / − dispensed or written off
+  reason      StockReason
+  note        String?
+  referenceId String? // bill item / prescription id
+  userId      String?     @db.Uuid
+  createdAt   DateTime    @default(now())
+
+  batch MedicineBatch @relation(fields: [batchId], references: [id])
+
+  @@index([batchId, createdAt])
+  @@map("stock_movements")
 }

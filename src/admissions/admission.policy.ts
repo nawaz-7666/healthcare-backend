@@ -24,6 +24,11 @@ export class AdmissionPolicy implements PolicyBefore<AuthUser> {
     return hasRole(user, 'DOCTOR', 'NURSE');
   }
 
+  /** Rooms, beds and their prices: administrators only. */
+  manageRooms(_user: AuthUser | null) {
+    return false;
+  }
+
   /** Diagnoses and discharge summary. */
   editClinical(user: AuthUser | null) {
     return hasRole(user, 'DOCTOR');

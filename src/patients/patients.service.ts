@@ -118,6 +118,15 @@ export class PatientsService {
             },
           },
         },
+        prescriptions: {
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+          select: {
+            id: true, createdAt: true, notes: true,
+            doctor: { select: { fullName: true } },
+            items: { select: { id: true, medicineName: true, dosage: true, frequency: true, durationDays: true, quantity: true, dispensedQuantity: true, instructions: true } },
+          },
+        },
         admissions: {
           orderBy: { admittedAt: 'desc' },
           take: 10,

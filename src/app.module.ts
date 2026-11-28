@@ -4,6 +4,9 @@ import { AuthorizationModule } from '@nestjs/authorization';
 import { AdmissionsModule } from './admissions/admissions.module.js';
 import { AppointmentsModule } from './appointments/appointments.module.js';
 import { BillingModule } from './billing/billing.module.js';
+import { ExportsModule } from './exports/exports.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { PharmacyModule } from './pharmacy/pharmacy.module.js';
 import { LabModule } from './lab/lab.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -40,6 +43,9 @@ import { UsersModule } from './users/users.module.js';
     AdmissionsModule,
     LabModule,
     BillingModule,
+    PharmacyModule,
+    NotificationsModule,
+    ExportsModule,
   ],
 })
 export class AppModule {}

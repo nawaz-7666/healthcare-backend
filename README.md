@@ -45,6 +45,23 @@ All routes are under `/api`. Every route requires a staff token unless marked pu
 | GET | `/auth/me` | Any signed-in staff |
 | GET | `/users` | Admin |
 
+## Optional features (environment variables)
+
+| Variable | Enables |
+|---|---|
+| `RESEND_API_KEY`, `MAIL_FROM` | Booking confirmation and appointment reminder emails via [Resend](https://resend.com). Verify your sending domain in Resend first. Without them, emails are skipped and logged. |
+| `CRON_SECRET` (≥ 32 chars) | The `POST /api/jobs/appointment-reminders` job endpoint. |
+
+**Daily reminders:** `.github/workflows/appointment-reminders.yml` runs every day at 18:00 IST. Add two repository
+secrets in GitHub (Settings → Secrets and variables → Actions): `API_URL` (e.g. `https://<service>.onrender.com/api`)
+and `CRON_SECRET` (same value as on Render). Until both exist, the workflow skips itself.
+
+## Modules
+
+Patients · Doctors & schedules · Appointments & public booking · Admissions & beds · Laboratory · Billing (OPD/IPD, GST,
+payments, refunds) · Pharmacy (batches, FEFO dispensing, expiry/low-stock alerts) · Prescriptions (allergy check) ·
+Reports & CSV exports · Staff & roles · Hospital settings · Audit log.
+
 ## Security & compliance notes
 
 - Passwords hashed with scrypt; login timing does not reveal which emails exist.

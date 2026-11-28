@@ -143,6 +143,7 @@ export class BillingService {
   async removeItem(billId: string, itemId: string) {
     const bill = await this.requireDraft(billId);
     await this.prisma.$transaction(async (tx) => {
+      await this.returnStock(tx, [itemId], 'Removed from bill');
       const deleted = await tx.billItem.deleteMany({ where: { id: itemId, billId } });
       if (!deleted.count) throw new NotFoundException('Item not found on this bill');
       await this.recalculate(tx, billId);
@@ -328,10 +329,48 @@ export class BillingService {
     await this.prisma.$transaction(async (tx) => {
       // Unlink advances (they belong to the admission again) so a new IPD bill can use them.
       await tx.payment.updateMany({ where: { billId, type: 'ADVANCE' }, data: { billId: null } });
+      const medicineItems = await tx.billItem.findMany({ where: { billId, sourceType: 'Medicine' }, select: { id: true } });
+      await this.returnStock(tx, medicineItems.map((i) => i.id), `Bill ${bill.billNumber} cancelled`);
       await tx.bill.update({ where: { id: billId }, data: { status: 'CANCELLED', notes: [bill.notes, `Cancelled: ${reason}`].filter(Boolean).join('\n') } });
     });
     await this.audit.record({ action: 'UPDATE', entityType: 'Bill', entityId: billId, patientId: bill.patientId, metadata: { change: 'cancel', reason } });
     return this.get(billId);
+  }
+
+  // ── Used by the pharmacy ──
+
+  /**
+   * The bill dispensed medicines go on: the admission's draft IPD bill (created if needed),
+   * or a new pharmacy bill for out-patients.
+   */
+  async draftBillForDispensing(tx: Tx, patientId: string, admissionId: string | null) {
+    const user = this.authContext.requireUser();
+    if (admissionId) {
+      const existing = await tx.bill.findFirst({ where: { admissionId, type: 'IPD', status: { not: 'CANCELLED' } } });
+      if (existing && existing.status !== 'DRAFT') throw new ConflictException('The final bill for this admission is already issued');
+      if (existing) return existing;
+      return tx.bill.create({ data: { billNumber: await this.sequences.nextNumber('BILL', 6, tx), patientId, type: 'IPD', admissionId, createdById: user.id } });
+    }
+    return tx.bill.create({ data: { billNumber: await this.sequences.nextNumber('BILL', 6, tx), patientId, type: 'PHARMACY', createdById: user.id } });
+  }
+
+  async addMedicineLine(tx: Tx, billId: string, line: { description: string; quantity: number; unitPrice: number; taxRatePercent: number; medicineId: string }) {
+    const item = await tx.billItem.create({
+      data: this.itemData(billId, { category: 'MEDICINE', description: line.description, quantity: line.quantity, unitPrice: line.unitPrice, taxRatePercent: line.taxRatePercent, sourceType: 'Medicine', sourceId: line.medicineId }),
+    });
+    await this.recalculate(tx, billId);
+    return item;
+  }
+
+  /** Puts dispensed units back into the batches they came from. */
+  private async returnStock(tx: Tx, billItemIds: string[], note: string) {
+    if (!billItemIds.length) return;
+    const userId = this.authContext.user?.id ?? null;
+    const moves = await tx.stockMovement.findMany({ where: { referenceId: { in: billItemIds }, reason: 'DISPENSE' } });
+    for (const m of moves) {
+      await tx.medicineBatch.update({ where: { id: m.batchId }, data: { quantity: { increment: -m.change } } });
+      await tx.stockMovement.create({ data: { batchId: m.batchId, change: -m.change, reason: 'RETURN', note, referenceId: m.referenceId, userId } });
+    }
   }
 
   // ── helpers ──

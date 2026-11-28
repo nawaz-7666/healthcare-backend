@@ -7,6 +7,6 @@ import { ReportsService } from './reports.service.js';
 @Module({
   controllers: [BillingController],
   providers: [BillingService, ReportsService, BillingPolicy],
-  exports: [BillingService],
+  exports: [BillingService, ReportsService],
 })
 export class BillingModule {}

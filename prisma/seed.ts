@@ -77,13 +77,14 @@ async function main() {
   }
 
   console.log('Seeding staff users...');
-  const passwordHash = await hasher.hash(DEFAULT_PASSWORD);
+  const passwordHash = await hasher.hash(DEFAULT_PASSWORD!);
   const staff: { email: string; fullName: string; role: Role; phone: string }[] = [
     { email: 'admin@vithara.test', fullName: 'Asha Admin', role: 'ADMIN', phone: '9000000001' },
     { email: 'reception@vithara.test', fullName: 'Rekha Reception', role: 'RECEPTIONIST', phone: '9000000002' },
     { email: 'nurse@vithara.test', fullName: 'Neha Nurse', role: 'NURSE', phone: '9000000003' },
     { email: 'lab@vithara.test', fullName: 'Lalit Labtech', role: 'LAB_TECH', phone: '9000000004' },
     { email: 'accounts@vithara.test', fullName: 'Arun Accounts', role: 'ACCOUNTANT', phone: '9000000005' },
+    { email: 'pharmacy@vithara.test', fullName: 'Pooja Pharmacist', role: 'PHARMACIST', phone: '9000000006' },
   ];
   const users: Record<string, string> = {};
   for (const s of staff) {
@@ -304,6 +305,21 @@ async function main() {
       { name: 'Normal Saline 500 mL', genericName: 'Sodium chloride 0.9%', form: 'IV Fluid', unitPrice: rupees(40), gstRatePercent: 12 },
     ],
   });
+
+  console.log('Seeding pharmacy stock (fictional batches)...');
+  const meds = await prisma.medicine.findMany({ orderBy: { name: 'asc' } });
+  for (const [i, m] of meds.entries()) {
+    // Every 4th medicine is low on stock; one batch expires soon (to show alerts), one in ~18 months.
+    const low = i % 4 === 0;
+    await prisma.medicineBatch.create({
+      data: { medicineId: m.id, batchNumber: `B${YEAR}-${100 + i}A`, expiryDate: istDate(45 + i), quantity: low ? 8 : 60, purchasePrice: Math.round(m.unitPrice * 0.7) },
+    });
+    if (!low) {
+      await prisma.medicineBatch.create({
+        data: { medicineId: m.id, batchNumber: `B${YEAR}-${100 + i}B`, expiryDate: istDate(540), quantity: 200, purchasePrice: Math.round(m.unitPrice * 0.7) },
+      });
+    }
+  }
 
   console.log('Seeding fictional patients...');
   const patientSeeds = [

@@ -6,4 +6,4 @@ export function hasRole(user: AuthUser | null, ...roles: Role[]): user is AuthUs
 }
 
 /** Every staff role. */
-export const ALL_STAFF: Role[] = ['ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'LAB_TECH', 'ACCOUNTANT'];
+export const ALL_STAFF: Role[] = ['ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'LAB_TECH', 'ACCOUNTANT', 'PHARMACIST'];

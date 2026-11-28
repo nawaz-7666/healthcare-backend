@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { emailSchema, newPasswordSchema } from '../auth/auth.schemas.js';
 
-export const roleSchema = z.enum(['ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'LAB_TECH', 'ACCOUNTANT']);
+export const roleSchema = z.enum(['ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'LAB_TECH', 'ACCOUNTANT', 'PHARMACIST']);
 export const indianMobileSchema = z
   .string()
   .trim()

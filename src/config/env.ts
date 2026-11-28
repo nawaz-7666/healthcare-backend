@@ -25,6 +25,12 @@ const envSchema = z.object({
         .filter(Boolean),
     ),
   THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
+  /** Email via Resend (https://resend.com). Without a key, emails are skipped and logged. */
+  RESEND_API_KEY: z.string().min(10).optional(),
+  /** Sender, e.g. "Vithara HealthCare <appointments@your-domain.in>" (domain verified in Resend). */
+  MAIL_FROM: z.string().min(3).optional(),
+  /** Shared secret for scheduled jobs (GitHub Actions sends it in the X-Job-Token header). */
+  CRON_SECRET: z.string().min(32, 'CRON_SECRET must be at least 32 characters').optional(),
   /** One-time creation of the first admin when the users table is empty. Remove both after first login. */
   BOOTSTRAP_ADMIN_EMAIL: z.email().optional(),
   BOOTSTRAP_ADMIN_PASSWORD: z.string().min(12, 'BOOTSTRAP_ADMIN_PASSWORD must be at least 12 characters').optional(),

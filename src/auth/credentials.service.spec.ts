@@ -3,7 +3,7 @@ import type { StaffUsersService } from '../users/staff-users.service.js';
 import type { AuthUser } from './auth-user.js';
 import { CredentialsService } from './credentials.service.js';
 
-const nurse: AuthUser = { id: 'n1', email: 'nurse@vithara.test', fullName: 'Neha', role: 'NURSE', doctorId: null };
+const nurse: AuthUser = { id: 'n1', email: 'nurse@vithara.test', fullName: 'Neha', role: 'NURSE', doctorId: null, mustChangePassword: false };
 
 describe('CredentialsService', () => {
   const hasher = new PasswordHasher({ logN: 10 }); // cheap cost for tests

@@ -36,7 +36,7 @@ describe('API (e2e)', () => {
       updatePasswordHash: async () => undefined,
       recordLogin: async () => undefined,
       setPassword: async () => undefined,
-      list: async () => [] as never,
+      list: (async () => []) as never,
     };
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })

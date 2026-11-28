@@ -6,6 +6,7 @@ import { AppointmentsService } from '../appointments/appointments.service.js';
 import { istToday, parseDateOnly } from '../common/dates.js';
 import { slotsQuerySchema } from '../doctors/doctors.schemas.js';
 import { SlotsService } from '../doctors/slots.service.js';
+import { RemindersService } from '../notifications/reminders.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { idParamSchema } from '../users/users.schemas.js';
 import { publicBookingSchema, publicDoctorsQuerySchema, type PublicBookingInput } from './public.schemas.js';
@@ -24,6 +25,7 @@ export class PublicController {
     private readonly prisma: PrismaService,
     private readonly slots: SlotsService,
     private readonly appointments: AppointmentsService,
+    private readonly reminders: RemindersService,
   ) {}
 
   @Get('specialties')
@@ -84,6 +86,9 @@ export class PublicController {
       source: 'ONLINE',
       createdById: null,
     });
+
+    // Email confirmation in the background: a mail problem must never undo a booking.
+    void this.reminders.sendBookingConfirmation(appointment.id).catch(() => undefined);
 
     // Return only confirmation details — nothing about other patients.
     return {

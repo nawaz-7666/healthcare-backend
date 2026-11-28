@@ -1,0 +1,41 @@
+name: Appointment reminders
+
+# Every day at 18:00 IST (12:30 UTC): email patients booked for tomorrow.
+# The free Render server sleeps when idle, so this schedule wakes it and calls the job endpoint.
+# Repository secrets needed: API_URL (e.g. https://vithara-healthcare-api.onrender.com/api) and CRON_SECRET
+# (the same value as CRON_SECRET in Render's environment).
+on:
+  schedule:
+    - cron: '30 12 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip if not configured
+        id: check
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "API_URL / CRON_SECRET secrets are not set: skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Wake the API (free plan sleeps)
+        if: steps.check.outputs.skip != 'true'
+        env:
+          API_URL: ${{ secrets.API_URL }}
+        run: curl -fsS --retry 6 --retry-delay 15 --retry-all-errors "$API_URL/health"
+      - name: Send reminders
+        if: steps.check.outputs.skip != 'true'
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -fsS -X POST -H "X-Job-Token: $CRON_SECRET" "$API_URL/jobs/appointment-reminders"
+          echo

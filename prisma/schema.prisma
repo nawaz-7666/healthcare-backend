@@ -1,0 +1,862 @@
+// Vithara HealthCare — database schema
+// Conventions:
+//   * Money is stored as INTEGER PAISE (₹1 = 100 paise). Never use floats for money.
+//   * Prices on bills/orders are SNAPSHOTS copied at the time of the event, so later
+//     price changes never alter old bills.
+//   * Medical records are never hard-deleted (soft delete via isActive / deletedAt).
+//   * Times of day ("09:30") are stored as "HH:mm" strings in hospital local time (Asia/Kolkata).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  ADMIN
+  DOCTOR
+  RECEPTIONIST
+  NURSE
+  LAB_TECH
+  ACCOUNTANT
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum BloodGroup {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+  UNKNOWN
+}
+
+enum AllergyType {
+  DRUG
+  FOOD
+  ENVIRONMENTAL
+  OTHER
+}
+
+enum AllergySeverity {
+  MILD
+  MODERATE
+  SEVERE
+  LIFE_THREATENING
+}
+
+enum HistoryType {
+  CHRONIC_CONDITION
+  PAST_ILLNESS
+  SURGERY
+  FAMILY_HISTORY
+  OTHER
+}
+
+enum HistoryStatus {
+  ACTIVE
+  RESOLVED
+}
+
+enum DoctorType {
+  IN_HOUSE
+  VISITING
+}
+
+enum AppointmentStatus {
+  BOOKED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum AppointmentType {
+  NEW
+  FOLLOW_UP
+}
+
+enum AppointmentSource {
+  ONLINE
+  PHONE
+  WALK_IN
+}
+
+enum RoomType {
+  GENERAL
+  SEMI_PRIVATE
+  PRIVATE
+}
+
+enum BedStatus {
+  AVAILABLE
+  OCCUPIED
+  MAINTENANCE
+  RESERVED
+}
+
+enum AdmissionStatus {
+  ADMITTED
+  DISCHARGED
+  CANCELLED
+}
+
+enum DischargeType {
+  NORMAL
+  LAMA // left against medical advice
+  REFERRED
+  DEATH
+}
+
+enum LabOrderStatus {
+  ORDERED
+  SAMPLE_COLLECTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum ResultFlag {
+  NORMAL
+  LOW
+  HIGH
+  CRITICAL
+  ABNORMAL
+}
+
+enum ServiceCategory {
+  PROCEDURE
+  NURSING
+  CONSUMABLE
+  OTHER
+}
+
+enum BillType {
+  OPD
+  IPD
+  LAB
+  PHARMACY
+}
+
+enum BillStatus {
+  DRAFT
+  FINALIZED
+  PARTIALLY_PAID
+  PAID
+  CANCELLED
+}
+
+enum BillItemCategory {
+  CONSULTATION
+  ROOM
+  DOCTOR_VISIT
+  LAB_TEST
+  MEDICINE
+  PROCEDURE
+  NURSING
+  OTHER
+}
+
+enum PaymentMode {
+  CASH
+  UPI
+  CARD
+  BANK_TRANSFER
+}
+
+enum PaymentType {
+  PAYMENT
+  ADVANCE
+  REFUND
+}
+
+enum AuditAction {
+  CREATE
+  READ
+  UPDATE
+  DELETE
+  LOGIN
+  LOGIN_FAILED
+  EXPORT
+}
+
+// ───────────────────────── Staff & settings ─────────────────────────
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  role         Role
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  doctor    Doctor?
+  auditLogs AuditLog[]
+
+  @@map("users")
+}
+
+/// Key/value settings: hospital name, address, GSTIN, invoice prefixes, etc.
+model HospitalSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("hospital_settings")
+}
+
+/// Atomic counters for human-readable numbers (UHID, bill numbers, receipts...).
+model Sequence {
+  name  String @id // e.g. "UHID-2026", "BILL-2026"
+  value Int    @default(0)
+
+  @@map("sequences")
+}
+
+// ───────────────────────────── Patients ─────────────────────────────
+
+model Patient {
+  id                       String     @id @default(uuid()) @db.Uuid
+  uhid                     String     @unique // e.g. VH-2026-000001
+  firstName                String
+  lastName                 String?
+  dateOfBirth              DateTime?  @db.Date
+  gender                   Gender
+  bloodGroup               BloodGroup @default(UNKNOWN)
+  phone                    String
+  email                    String?
+  addressLine              String?
+  city                     String?
+  state                    String?
+  pincode                  String?    @db.VarChar(6)
+  emergencyContactName     String?
+  emergencyContactPhone    String?
+  emergencyContactRelation String?
+  idProofType              String? // e.g. AADHAAR, PAN, VOTER_ID
+  idProofLast4             String?    @db.VarChar(4) // store only last 4 digits (data minimisation)
+  /// DPDP Act: when the patient consented to data processing
+  consentGivenAt           DateTime?
+  notes                    String?
+  isActive                 Boolean    @default(true)
+  createdAt                DateTime   @default(now())
+  updatedAt                DateTime   @updatedAt
+
+  allergies      Allergy[]
+  medicalHistory MedicalHistory[]
+  medications    PatientMedication[]
+  vitals         Vital[]
+  appointments   Appointment[]
+  visits         Visit[]
+  admissions     Admission[]
+  labOrders      LabOrder[]
+  prescriptions  Prescription[]
+  bills          Bill[]
+  payments       Payment[]
+
+  @@index([phone])
+  @@index([firstName, lastName])
+  @@map("patients")
+}
+
+model Allergy {
+  id           String          @id @default(uuid()) @db.Uuid
+  patientId    String          @db.Uuid
+  allergen     String
+  type         AllergyType
+  severity     AllergySeverity
+  reaction     String?
+  isActive     Boolean         @default(true)
+  recordedById String?         @db.Uuid
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+  @@map("allergies")
+}
+
+model MedicalHistory {
+  id           String        @id @default(uuid()) @db.Uuid
+  patientId    String        @db.Uuid
+  type         HistoryType
+  condition    String
+  status       HistoryStatus @default(ACTIVE)
+  diagnosedOn  DateTime?     @db.Date
+  notes        String?
+  recordedById String?       @db.Uuid
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+  @@map("medical_history")
+}
+
+/// Current and preferred medicines for a patient.
+model PatientMedication {
+  id           String    @id @default(uuid()) @db.Uuid
+  patientId    String    @db.Uuid
+  medicineName String
+  dosage       String? // "500 mg"
+  frequency    String? // "1-0-1 after food"
+  route        String? // oral, topical, IV...
+  startDate    DateTime? @db.Date
+  endDate      DateTime? @db.Date
+  isCurrent    Boolean   @default(true)
+  isPreferred  Boolean   @default(false)
+  notes        String?
+  recordedById String?   @db.Uuid
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+  @@map("patient_medications")
+}
+
+model Vital {
+  id              String   @id @default(uuid()) @db.Uuid
+  patientId       String   @db.Uuid
+  visitId         String?  @db.Uuid
+  admissionId     String?  @db.Uuid
+  recordedAt      DateTime @default(now())
+  bpSystolic      Int?
+  bpDiastolic     Int?
+  pulse           Int?
+  temperatureC    Decimal? @db.Decimal(4, 1)
+  spo2            Int?
+  respiratoryRate Int?
+  weightKg        Decimal? @db.Decimal(5, 2)
+  heightCm        Decimal? @db.Decimal(5, 1)
+  bloodSugarMgDl  Int?
+  notes           String?
+  recordedById    String?  @db.Uuid
+
+  patient   Patient    @relation(fields: [patientId], references: [id])
+  visit     Visit?     @relation(fields: [visitId], references: [id])
+  admission Admission? @relation(fields: [admissionId], references: [id])
+
+  @@index([patientId, recordedAt])
+  @@map("vitals")
+}
+
+// ───────────────────────────── Doctors ─────────────────────────────
+
+model Specialty {
+  id          String  @id @default(uuid()) @db.Uuid
+  name        String  @unique
+  description String?
+
+  doctors Doctor[]
+
+  @@map("specialties")
+}
+
+model Doctor {
+  id                  String     @id @default(uuid()) @db.Uuid
+  userId              String?    @unique @db.Uuid // visiting doctors may have no login
+  fullName            String
+  specialtyId         String     @db.Uuid
+  type                DoctorType
+  qualification       String? // "MBBS, MD (Paediatrics)"
+  registrationNumber  String? // State Medical Council registration
+  phone               String?
+  email               String?
+  consultationFee     Int // paise
+  followUpFee         Int? // paise
+  ipVisitFee          Int // paise, charged per visit to an admitted patient
+  slotDurationMinutes Int        @default(15)
+  bio                 String?
+  isActive            Boolean    @default(true)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  user          User?            @relation(fields: [userId], references: [id])
+  specialty     Specialty        @relation(fields: [specialtyId], references: [id])
+  schedules     DoctorSchedule[]
+  leaves        DoctorLeave[]
+  appointments  Appointment[]
+  visits        Visit[]
+  admissions    Admission[]
+  ipVisits      DoctorVisit[]
+  labOrders     LabOrder[]
+  prescriptions Prescription[]
+
+  @@map("doctors")
+}
+
+/// Weekly availability. dayOfWeek: 0 = Sunday ... 6 = Saturday.
+model DoctorSchedule {
+  id        String  @id @default(uuid()) @db.Uuid
+  doctorId  String  @db.Uuid
+  dayOfWeek Int     @db.SmallInt
+  startTime String  @db.VarChar(5) // "10:00"
+  endTime   String  @db.VarChar(5) // "13:00"
+  isActive  Boolean @default(true)
+
+  doctor Doctor @relation(fields: [doctorId], references: [id])
+
+  @@index([doctorId, dayOfWeek])
+  @@map("doctor_schedules")
+}
+
+model DoctorLeave {
+  id        String   @id @default(uuid()) @db.Uuid
+  doctorId  String   @db.Uuid
+  date      DateTime @db.Date
+  reason    String?
+  createdAt DateTime @default(now())
+
+  doctor Doctor @relation(fields: [doctorId], references: [id])
+
+  @@unique([doctorId, date])
+  @@map("doctor_leaves")
+}
+
+// ─────────────────────────── Appointments / OPD ───────────────────────────
+
+model Appointment {
+  id                 String            @id @default(uuid()) @db.Uuid
+  /// Null for online bookings until reception links/creates the patient at check-in.
+  patientId          String?           @db.Uuid
+  doctorId           String            @db.Uuid
+  date               DateTime          @db.Date
+  startTime          String            @db.VarChar(5)
+  endTime            String            @db.VarChar(5)
+  tokenNumber        Int
+  status             AppointmentStatus @default(BOOKED)
+  type               AppointmentType   @default(NEW)
+  source             AppointmentSource
+  reason             String?
+  /// Contact details captured from the public booking form
+  bookingName        String
+  bookingPhone       String
+  bookingEmail       String?
+  cancellationReason String?
+  reminderSentAt     DateTime?
+  createdById        String?           @db.Uuid
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  patient Patient? @relation(fields: [patientId], references: [id])
+  doctor  Doctor   @relation(fields: [doctorId], references: [id])
+  visit   Visit?
+
+  @@unique([doctorId, date, tokenNumber])
+  @@index([date, status])
+  @@index([patientId])
+  @@map("appointments")
+}
+
+/// An OPD consultation (usually from an appointment).
+model Visit {
+  id             String    @id @default(uuid()) @db.Uuid
+  appointmentId  String?   @unique @db.Uuid
+  patientId      String    @db.Uuid
+  doctorId       String    @db.Uuid
+  visitDate      DateTime  @default(now())
+  chiefComplaint String?
+  diagnosis      String?
+  notes          String?
+  followUpDate   DateTime? @db.Date
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  appointment   Appointment?   @relation(fields: [appointmentId], references: [id])
+  patient       Patient        @relation(fields: [patientId], references: [id])
+  doctor        Doctor         @relation(fields: [doctorId], references: [id])
+  vitals        Vital[]
+  labOrders     LabOrder[]
+  prescriptions Prescription[]
+  bills         Bill[]
+
+  @@index([patientId, visitDate])
+  @@map("visits")
+}
+
+// ─────────────────────────── Rooms / IPD ───────────────────────────
+
+model Room {
+  id                  String   @id @default(uuid()) @db.Uuid
+  roomNumber          String   @unique
+  type                RoomType
+  floor               Int?
+  dailyCharge         Int // paise per bed per day
+  nursingChargePerDay Int      @default(0) // paise
+  isActive            Boolean  @default(true)
+
+  beds Bed[]
+
+  @@map("rooms")
+}
+
+model Bed {
+  id        String    @id @default(uuid()) @db.Uuid
+  roomId    String    @db.Uuid
+  bedNumber String    @unique // e.g. "G-101-A"
+  status    BedStatus @default(AVAILABLE)
+
+  room        Room            @relation(fields: [roomId], references: [id])
+  assignments BedAssignment[]
+
+  @@map("beds")
+}
+
+model Admission {
+  id                   String          @id @default(uuid()) @db.Uuid
+  admissionNumber      String          @unique // e.g. IPD-2026-0001
+  patientId            String          @db.Uuid
+  admittingDoctorId    String          @db.Uuid
+  admittedAt           DateTime        @default(now())
+  dischargedAt         DateTime?
+  status               AdmissionStatus @default(ADMITTED)
+  reason               String?
+  provisionalDiagnosis String?
+  finalDiagnosis       String?
+  dischargeType        DischargeType?
+  dischargeSummary     String?
+  createdById          String?         @db.Uuid
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  patient         Patient         @relation(fields: [patientId], references: [id])
+  admittingDoctor Doctor          @relation(fields: [admittingDoctorId], references: [id])
+  bedAssignments  BedAssignment[]
+  doctorVisits    DoctorVisit[]
+  vitals          Vital[]
+  labOrders       LabOrder[]
+  prescriptions   Prescription[]
+  bills           Bill[]
+  payments        Payment[]
+
+  @@index([status])
+  @@index([patientId])
+  @@map("admissions")
+}
+
+/// Bed occupancy periods. A transfer closes one row (releasedAt) and opens another.
+/// Room charges are computed from these rows using the snapshot rates.
+model BedAssignment {
+  id                  String    @id @default(uuid()) @db.Uuid
+  admissionId         String    @db.Uuid
+  bedId               String    @db.Uuid
+  assignedAt          DateTime  @default(now())
+  releasedAt          DateTime?
+  dailyCharge         Int // snapshot, paise
+  nursingChargePerDay Int // snapshot, paise
+  reason              String?
+
+  admission Admission @relation(fields: [admissionId], references: [id])
+  bed       Bed       @relation(fields: [bedId], references: [id])
+
+  @@index([admissionId])
+  @@index([bedId, releasedAt])
+  @@map("bed_assignments")
+}
+
+/// Chargeable doctor rounds for admitted patients.
+model DoctorVisit {
+  id          String   @id @default(uuid()) @db.Uuid
+  admissionId String   @db.Uuid
+  doctorId    String   @db.Uuid
+  visitedAt   DateTime @default(now())
+  fee         Int // snapshot, paise
+  notes       String?
+
+  admission Admission @relation(fields: [admissionId], references: [id])
+  doctor    Doctor    @relation(fields: [doctorId], references: [id])
+
+  @@index([admissionId])
+  @@map("doctor_visits")
+}
+
+// ───────────────────────────── Laboratory ─────────────────────────────
+
+model LabTest {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique // e.g. CBC
+  name            String
+  category        String // Haematology, Biochemistry...
+  sampleType      String? // Blood, Urine...
+  price           Int // paise
+  turnaroundHours Int?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  parameters LabTestParameter[]
+  orderItems LabOrderItem[]
+
+  @@map("lab_tests")
+}
+
+/// A test can report several values (e.g. CBC → Haemoglobin, WBC, Platelets).
+model LabTestParameter {
+  id            String   @id @default(uuid()) @db.Uuid
+  labTestId     String   @db.Uuid
+  name          String
+  unit          String?
+  refLow        Decimal? @db.Decimal(10, 3)
+  refHigh       Decimal? @db.Decimal(10, 3)
+  referenceText String? // for non-numeric ranges, e.g. "Negative"
+  sortOrder     Int      @default(0)
+
+  labTest LabTest     @relation(fields: [labTestId], references: [id])
+  results LabResult[]
+
+  @@index([labTestId])
+  @@map("lab_test_parameters")
+}
+
+model LabOrder {
+  id                String         @id @default(uuid()) @db.Uuid
+  orderNumber       String         @unique // e.g. LAB-2026-000001
+  patientId         String         @db.Uuid
+  orderedByDoctorId String?        @db.Uuid
+  visitId           String?        @db.Uuid
+  admissionId       String?        @db.Uuid
+  status            LabOrderStatus @default(ORDERED)
+  notes             String?
+  orderedAt         DateTime       @default(now())
+  createdById       String?        @db.Uuid
+  updatedAt         DateTime       @updatedAt
+
+  patient         Patient        @relation(fields: [patientId], references: [id])
+  orderedByDoctor Doctor?        @relation(fields: [orderedByDoctorId], references: [id])
+  visit           Visit?         @relation(fields: [visitId], references: [id])
+  admission       Admission?     @relation(fields: [admissionId], references: [id])
+  items           LabOrderItem[]
+
+  @@index([patientId])
+  @@index([status])
+  @@map("lab_orders")
+}
+
+model LabOrderItem {
+  id                String         @id @default(uuid()) @db.Uuid
+  labOrderId        String         @db.Uuid
+  labTestId         String         @db.Uuid
+  price             Int // snapshot, paise
+  status            LabOrderStatus @default(ORDERED)
+  sampleCollectedAt DateTime?
+  completedAt       DateTime?
+  /// Object key of the uploaded report PDF in Cloudflare R2
+  reportFileKey     String?
+  performedById     String?        @db.Uuid
+  verifiedById      String?        @db.Uuid
+
+  labOrder LabOrder    @relation(fields: [labOrderId], references: [id])
+  labTest  LabTest     @relation(fields: [labTestId], references: [id])
+  results  LabResult[]
+
+  @@index([labOrderId])
+  @@map("lab_order_items")
+}
+
+model LabResult {
+  id             String     @id @default(uuid()) @db.Uuid
+  labOrderItemId String     @db.Uuid
+  parameterId    String?    @db.Uuid
+  parameterName  String // snapshot
+  value          String
+  unit           String?
+  referenceRange String? // snapshot as printed, e.g. "13.0 - 17.0"
+  flag           ResultFlag @default(NORMAL)
+  recordedAt     DateTime   @default(now())
+
+  labOrderItem LabOrderItem      @relation(fields: [labOrderItemId], references: [id])
+  parameter    LabTestParameter? @relation(fields: [parameterId], references: [id])
+
+  @@index([labOrderItemId])
+  @@map("lab_results")
+}
+
+// ───────────────────────── Medicines & prescriptions ─────────────────────────
+
+model Medicine {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String // brand name
+  genericName    String?
+  form           String? // tablet, syrup, injection, ointment
+  strength       String? // "500 mg"
+  unitPrice      Int // paise per unit
+  gstRatePercent Decimal  @default(12) @db.Decimal(5, 2)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  prescriptionItems PrescriptionItem[]
+
+  @@index([name])
+  @@map("medicines")
+}
+
+model Prescription {
+  id          String   @id @default(uuid()) @db.Uuid
+  patientId   String   @db.Uuid
+  doctorId    String   @db.Uuid
+  visitId     String?  @db.Uuid
+  admissionId String?  @db.Uuid
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  patient   Patient            @relation(fields: [patientId], references: [id])
+  doctor    Doctor             @relation(fields: [doctorId], references: [id])
+  visit     Visit?             @relation(fields: [visitId], references: [id])
+  admission Admission?         @relation(fields: [admissionId], references: [id])
+  items     PrescriptionItem[]
+
+  @@index([patientId])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  prescriptionId String  @db.Uuid
+  medicineId     String? @db.Uuid
+  medicineName   String // snapshot / free text
+  dosage         String?
+  frequency      String?
+  durationDays   Int?
+  instructions   String?
+
+  prescription Prescription @relation(fields: [prescriptionId], references: [id])
+  medicine     Medicine?    @relation(fields: [medicineId], references: [id])
+
+  @@index([prescriptionId])
+  @@map("prescription_items")
+}
+
+// ───────────────────────────── Billing ─────────────────────────────
+
+/// Catalog of other chargeable services (procedures, nursing, consumables).
+model ServiceCharge {
+  id             String          @id @default(uuid()) @db.Uuid
+  code           String          @unique
+  name           String
+  category       ServiceCategory
+  price          Int // paise
+  gstRatePercent Decimal         @default(0) @db.Decimal(5, 2) // most healthcare services are GST-exempt
+  isActive       Boolean         @default(true)
+
+  @@map("service_charges")
+}
+
+model Bill {
+  id             String     @id @default(uuid()) @db.Uuid
+  billNumber     String     @unique // e.g. BILL-2026-000001
+  patientId      String     @db.Uuid
+  type           BillType
+  visitId        String?    @db.Uuid
+  admissionId    String?    @db.Uuid
+  status         BillStatus @default(DRAFT)
+  subtotal       Int        @default(0) // paise, before discount & tax
+  discountAmount Int        @default(0)
+  taxAmount      Int        @default(0)
+  totalAmount    Int        @default(0)
+  paidAmount     Int        @default(0)
+  notes          String?
+  finalizedAt    DateTime?
+  createdById    String?    @db.Uuid
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  patient   Patient    @relation(fields: [patientId], references: [id])
+  visit     Visit?     @relation(fields: [visitId], references: [id])
+  admission Admission? @relation(fields: [admissionId], references: [id])
+  items     BillItem[]
+  payments  Payment[]
+
+  @@index([patientId])
+  @@index([status])
+  @@map("bills")
+}
+
+model BillItem {
+  id             String           @id @default(uuid()) @db.Uuid
+  billId         String           @db.Uuid
+  category       BillItemCategory
+  description    String
+  serviceDate    DateTime         @default(now())
+  quantity       Decimal          @default(1) @db.Decimal(10, 2)
+  unitPrice      Int // paise
+  discountAmount Int              @default(0)
+  taxRatePercent Decimal          @default(0) @db.Decimal(5, 2)
+  taxAmount      Int              @default(0)
+  amount         Int // paise, final line total
+  /// Where the charge came from, e.g. sourceType="LabOrderItem"
+  sourceType     String?
+  sourceId       String?          @db.Uuid
+
+  bill Bill @relation(fields: [billId], references: [id])
+
+  @@index([billId])
+  @@map("bill_items")
+}
+
+/// Payments, advance deposits (before the bill exists) and refunds.
+model Payment {
+  id              String      @id @default(uuid()) @db.Uuid
+  receiptNumber   String      @unique // e.g. RCPT-2026-000001
+  patientId       String      @db.Uuid
+  billId          String?     @db.Uuid
+  admissionId     String?     @db.Uuid
+  type            PaymentType @default(PAYMENT)
+  mode            PaymentMode
+  amount          Int // paise, always positive; REFUND type means money returned
+  referenceNumber String? // UPI / card transaction id
+  receivedAt      DateTime    @default(now())
+  receivedById    String?     @db.Uuid
+  notes           String?
+
+  patient   Patient    @relation(fields: [patientId], references: [id])
+  bill      Bill?      @relation(fields: [billId], references: [id])
+  admission Admission? @relation(fields: [admissionId], references: [id])
+
+  @@index([patientId])
+  @@index([receivedAt])
+  @@map("payments")
+}
+
+// ───────────────────────────── Audit ─────────────────────────────
+
+/// Append-only record of who accessed or changed what (DPDP accountability).
+model AuditLog {
+  id         BigInt      @id @default(autoincrement())
+  userId     String?     @db.Uuid
+  action     AuditAction
+  entityType String // "Patient", "Bill", "Auth"...
+  entityId   String?
+  patientId  String?     @db.Uuid // set whenever patient data is touched
+  ipAddress  String?
+  userAgent  String?
+  metadata   Json?
+  createdAt  DateTime    @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([patientId, createdAt])
+  @@index([userId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}

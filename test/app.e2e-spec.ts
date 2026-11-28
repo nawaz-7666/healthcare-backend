@@ -1,0 +1,95 @@
+import { PasswordHasher } from '@nestjs/authentication';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
+import { AuditService } from '../src/audit/audit.service.js';
+import type { AuthUser } from '../src/auth/auth-user.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { StaffUsersService } from '../src/users/staff-users.service.js';
+
+/**
+ * Boots the real app (guards, validation, rate limits, helmet) with an in-memory user store,
+ * so it needs no database.
+ */
+describe('API (e2e)', () => {
+  let app: NestExpressApplication;
+  const hasher = new PasswordHasher({ logN: 10 });
+  const audit = { record: vi.fn() };
+  const PASSWORD = 'test-password-123';
+
+  const accounts: AuthUser[] = [
+    { id: '00000000-0000-0000-0000-000000000001', email: 'admin@vithara.test', fullName: 'Admin', role: 'ADMIN', doctorId: null },
+    { id: '00000000-0000-0000-0000-000000000002', email: 'nurse@vithara.test', fullName: 'Nurse', role: 'NURSE', doctorId: null },
+  ];
+
+  beforeAll(async () => {
+    const passwordHash = await hasher.hash(PASSWORD);
+    const users: Partial<StaffUsersService> = {
+      findAuthUserById: async (id) => accounts.find((a) => a.id === id) ?? null,
+      findCredentials: async (email) => {
+        const user = accounts.find((a) => a.email === email);
+        return user ? { user, passwordHash } : null;
+      },
+      updatePasswordHash: async () => undefined,
+      recordLogin: async () => undefined,
+      list: async () => [] as never,
+    };
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue({ $queryRaw: vi.fn(), $disconnect: vi.fn() })
+      .overrideProvider(StaffUsersService)
+      .useValue(users)
+      .overrideProvider(AuditService)
+      .useValue(audit)
+      .overrideProvider(PasswordHasher)
+      .useValue(hasher)
+      .compile();
+
+    app = configureApp(moduleRef.createNestApplication<NestExpressApplication>());
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const login = (email: string, password = PASSWORD) =>
+    request(app.getHttpServer()).post('/api/auth/login').send({ email, password });
+
+  it('GET /api/health is public', async () => {
+    await request(app.getHttpServer()).get('/api/health').expect(200, { status: 'ok' });
+  });
+
+  it('GET /api/auth/me needs a token', async () => {
+    await request(app.getHttpServer()).get('/api/auth/me').expect(401);
+  });
+
+  it('rejects malformed login input with 400', async () => {
+    await request(app.getHttpServer()).post('/api/auth/login').send({ email: 'not-an-email' }).expect(400);
+  });
+
+  it('rejects a wrong password with 401 and audits it', async () => {
+    await login('admin@vithara.test', 'wrong-password').expect(401);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'LOGIN_FAILED' }));
+  });
+
+  it('signs in, returns the user, and enforces roles', async () => {
+    const admin = await login('admin@vithara.test').expect(200);
+    expect(admin.body.user).toMatchObject({ email: 'admin@vithara.test', role: 'ADMIN' });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'LOGIN', userId: accounts[0].id }));
+
+    const adminToken = admin.body.accessToken as string;
+    await request(app.getHttpServer()).get('/api/auth/me').auth(adminToken, { type: 'bearer' }).expect(200);
+    await request(app.getHttpServer()).get('/api/users').auth(adminToken, { type: 'bearer' }).expect(200);
+
+    const nurse = await login('nurse@vithara.test').expect(200);
+    await request(app.getHttpServer()).get('/api/users').auth(nurse.body.accessToken, { type: 'bearer' }).expect(403);
+  });
+
+  it('rejects a forged token', async () => {
+    await request(app.getHttpServer()).get('/api/auth/me').auth('a.b.c', { type: 'bearer' }).expect(401);
+  });
+});

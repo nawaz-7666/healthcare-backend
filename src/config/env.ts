@@ -1,0 +1,37 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+/**
+ * Environment variables, validated once at startup.
+ * The app refuses to start with a missing or invalid value.
+ */
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  DATABASE_URL: z.string().startsWith('postgres', 'DATABASE_URL must be a Postgres connection string'),
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  JWT_TTL: z
+    .string()
+    .regex(/^\d+(ms|s|m|h|d|w)$/, 'JWT_TTL must look like 15m, 8h or 1d')
+    .default('8h')
+    .transform((value) => value as `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w'}`),
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:5173')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    ),
+  THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
+});
+
+const parsed = envSchema.safeParse(process.env);
+if (!parsed.success) {
+  console.error(`Invalid environment configuration:\n${z.prettifyError(parsed.error)}`);
+  process.exit(1);
+}
+
+export const env = parsed.data;
+export type Env = typeof env;

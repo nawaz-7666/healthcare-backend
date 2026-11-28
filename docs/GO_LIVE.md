@@ -9,8 +9,8 @@ For the hospital administrator / IT owner. Keep this up to date when anything ab
 | Render → service → Environment | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` (12+ chars) | Creates the first admin on the empty database. **Delete `BOOTSTRAP_ADMIN_PASSWORD` after the first sign-in.** |
 | Render → Environment | `SENTRY_DSN` | Error monitoring (optional but recommended). Patient data is scrubbed before sending. |
 | Render → Environment | `RESEND_API_KEY`, `MAIL_FROM`, `CRON_SECRET` (32+ random chars) | Appointment confirmation and reminder emails. |
-| Render → Settings → Build & Deploy | Connect GitHub | Deploys automatically on every push to `main`. |
-| Cloudflare (done) | Live at https://vithara-healthcare.vithara-healthcare-frontend.workers.dev — deploy with `npm run deploy` in `frontend`, or connect the repo under Workers & Pages → vithara-healthcare → Settings → Builds | The staff app and the public `/book` page. Its address must be in Render `CORS_ORIGINS` (already set). |
+| Render → Settings → Build & Deploy (done) | Connected to GitHub `healthcare-backend`, Auto-Deploy on commit | Every push to `main` builds, applies database migrations and deploys the API. |
+| Cloudflare (done) | Live at https://vithara-healthcare.vithara-healthcare-frontend.workers.dev, connected to GitHub `healthcare-frontend` (Workers Builds) | Every push to `main` builds and deploys the staff app and the public `/book` page. Its address must be in Render `CORS_ORIGINS` (already set). |
 | GitHub `healthcare-backend` → Settings → Secrets → Actions | `API_URL`, `CRON_SECRET` | Daily 18:00 IST reminder job. |
 | same | `BACKUP_DATABASE_URL` (Neon **production**, *direct* connection string), `BACKUP_PASSPHRASE` (40+ random chars) | Nightly encrypted backup with an automatic restore check. **Keep a copy of the passphrase offline** (printed, in a safe): without it no backup can be opened. |
 

@@ -25,6 +25,9 @@ const envSchema = z.object({
         .filter(Boolean),
     ),
   THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
+  /** One-time creation of the first admin when the users table is empty. Remove both after first login. */
+  BOOTSTRAP_ADMIN_EMAIL: z.email().optional(),
+  BOOTSTRAP_ADMIN_PASSWORD: z.string().min(12, 'BOOTSTRAP_ADMIN_PASSWORD must be at least 12 characters').optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -21,10 +21,13 @@ export type CreateStaffInput = z.infer<typeof createStaffSchema>;
 
 export const updateStaffSchema = z
   .object({
+    email: emailSchema,
     fullName: z.string().trim().min(2).max(120),
     phone: indianMobileSchema.nullable(),
     role: roleSchema,
     isActive: z.boolean(),
+    /** Doctor profile linked to this login; null removes the link. Only for role DOCTOR. */
+    doctorId: z.uuid().nullable(),
   })
   .partial();
 export type UpdateStaffInput = z.infer<typeof updateStaffSchema>;

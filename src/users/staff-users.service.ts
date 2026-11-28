@@ -119,21 +119,62 @@ export class StaffUsersService {
     if (id === actor.id && (input.isActive === false || (input.role && input.role !== actor.role))) {
       throw new BadRequestException('You cannot deactivate yourself or change your own role');
     }
-    const before = await this.prisma.user.findUnique({ where: { id }, select: { role: true, isActive: true } });
-    if (!before) throw new NotFoundException('Staff member not found');
-    if (before.role === 'ADMIN' && (input.isActive === false || (input.role && input.role !== 'ADMIN'))) {
-      const otherAdmins = await this.prisma.user.count({ where: { role: 'ADMIN', isActive: true, id: { not: id } } });
-      if (otherAdmins === 0) throw new BadRequestException('There must always be at least one active administrator');
-    }
-    // Deactivating or changing the role also ends the person's open sessions.
-    const endSessions = input.isActive === false || (input.role !== undefined && input.role !== before.role);
-    const user = await this.prisma.user.update({
-      where: { id },
-      data: { ...input, ...(endSessions && { sessionVersion: { increment: 1 } }) },
-      select: staffListSelect,
+    const { doctorId, ...fields } = input;
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.user.findUnique({
+        where: { id },
+        select: { role: true, isActive: true, email: true, doctor: { select: { id: true } } },
+      });
+      if (!before) throw new NotFoundException('Staff member not found');
+      if (before.role === 'ADMIN' && (input.isActive === false || (input.role && input.role !== 'ADMIN'))) {
+        const otherAdmins = await tx.user.count({ where: { role: 'ADMIN', isActive: true, id: { not: id } } });
+        if (otherAdmins === 0) throw new BadRequestException('There must always be at least one active administrator');
+      }
+
+      // Doctor link: only doctor accounts may hold one; leaving the doctor role removes it.
+      const newRole = input.role ?? before.role;
+      const currentDoctorId = before.doctor?.id ?? null;
+      let nextDoctorId = doctorId === undefined ? currentDoctorId : doctorId;
+      if (newRole !== 'DOCTOR') {
+        if (doctorId) throw new BadRequestException('Only doctor accounts can be linked to a doctor profile');
+        nextDoctorId = null;
+      }
+      if (nextDoctorId && nextDoctorId !== currentDoctorId) {
+        const doctor = await tx.doctor.findUnique({ where: { id: nextDoctorId }, select: { userId: true } });
+        if (!doctor) throw new NotFoundException('Doctor profile not found');
+        if (doctor.userId && doctor.userId !== id) throw new ConflictException('This doctor already has a login');
+      }
+      const doctorChanged = nextDoctorId !== currentDoctorId;
+
+      // Deactivating, changing the role, the sign-in email or the doctor link ends the person's open sessions.
+      const roleChanged = input.role !== undefined && input.role !== before.role;
+      const emailChanged = input.email !== undefined && input.email !== before.email;
+      const endSessions = input.isActive === false || roleChanged || emailChanged || doctorChanged;
+
+      const user = await tx.user.update({
+        where: { id },
+        data: {
+          ...fields,
+          ...(doctorChanged && { doctor: nextDoctorId ? { connect: { id: nextDoctorId } } : { disconnect: true } }),
+          ...(endSessions && { sessionVersion: { increment: 1 } }),
+        },
+        select: staffListSelect,
+      });
+      await this.audit.record(
+        {
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: id,
+          metadata: {
+            changes: Object.keys(input),
+            ...(roleChanged && { roleFrom: before.role, roleTo: input.role }),
+            ...(doctorChanged && { doctorFrom: currentDoctorId, doctorTo: nextDoctorId }),
+          },
+        },
+        tx,
+      );
+      return user;
     });
-    await this.audit.record({ action: 'UPDATE', entityType: 'User', entityId: id, metadata: { changes: Object.keys(input) } });
-    return user;
   }
 
   async resetPassword(id: string, temporaryPassword: string) {
